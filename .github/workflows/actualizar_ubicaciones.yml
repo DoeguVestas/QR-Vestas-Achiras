@@ -1,0 +1,100 @@
+name: Actualizar ubicaciones QR Achiras
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Actualizar ubicaciones y verificar fichas
+        shell: python
+        run: |
+          import csv
+          import re
+          from pathlib import Path
+
+          archivo = Path("ubicaciones_actualizadas.csv")
+
+          if not archivo.exists():
+              raise SystemExit(
+                  "Falta ubicaciones_actualizadas.csv"
+              )
+
+          with archivo.open(encoding="utf-8-sig", newline="") as f:
+              filas = list(csv.DictReader(f))
+
+          ubicaciones = {}
+
+          for fila in filas:
+              sap = fila["Codigo SAP"].strip()
+              ubicacion = fila["Ubicacion"].strip()
+
+              if not sap or not ubicacion or sap in ubicaciones:
+                  raise SystemExit("Datos incompletos o SAP duplicado")
+
+              ubicaciones[sap] = ubicacion
+
+          if len(ubicaciones) != 1027:
+              raise SystemExit(
+                  f"Se esperaban 1027 materiales: {len(ubicaciones)}"
+              )
+
+          patron = re.compile(
+              r"(<b>UBICACI[ÓO]N</b>\s*"
+              r"<div class=[\"']value[\"']>)"
+              r"(.*?)"
+              r"(</div>)",
+              re.IGNORECASE | re.DOTALL
+          )
+
+          from html import escape
+
+          actualizados = 0
+          sin_cambios = 0
+
+          for sap, ubicacion in ubicaciones.items():
+              ruta = Path(f"Ficha_Web_SAP_{sap}.html")
+
+              if sap == "141023":
+                  ruta = Path("Ficha_Web_SAP_141023_Actualizada.html")
+
+              if not ruta.exists():
+                  raise SystemExit(f"Falta ficha: {ruta}")
+
+              original = ruta.read_text(encoding="utf-8")
+
+              nuevo, cantidad = patron.subn(
+                  lambda m: m.group(1)
+                  + escape(ubicacion)
+                  + m.group(3),
+                  original
+              )
+
+              if cantidad != 1:
+                  raise SystemExit(
+                      f"Revisar estructura de {ruta}"
+                  )
+
+              if nuevo == original:
+                  sin_cambios += 1
+              else:
+                  ruta.write_text(nuevo, encoding="utf-8")
+                  actualizados += 1
+
+          print(f"Fichas actualizadas: {actualizados}")
+          print(f"Sin cambios: {sin_cambios}")
+
+      - name: Descargar resultado para revision
+        uses: actions/upload-artifact@v4
+        with:
+          name: QR-Achiras-Fichas-Actualizadas
+          path: Ficha_Web_SAP_*.html
+          retention-days: 7
